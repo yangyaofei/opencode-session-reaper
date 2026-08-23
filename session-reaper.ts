@@ -8,12 +8,13 @@
 //
 // 机制:
 //   plugin 的 config hook 自带注册 /pipeline command(安装即有, 无独立文件)。
-//   用户以 /pipeline <name> <任务prompt...> 启动会话时, command.execute.before
-//   hook 收到 {command, sessionID, arguments}: arguments 全量(含 pipeline 名与
-//   任务 prompt)进入会话, 任务语义不丢失。同时:
+//   用户以 /pipeline <name> <任务prompt> 启动会话时, command.execute.before
+//   hook 收到 {command, sessionID, arguments}:
 //     1. reap: 该 pipeline 桶中超过 keepDays / 超过 maxSessions 的 session
 //        通过 DELETE /session/:id 删除(实测级联删除全部 subagent 子会话)
 //     2. register: 当前 sessionID append 进该 pipeline 桶(幂等)
+//     3. 改写 output.parts: 剥掉首词 pipeline 名, 原始任务 prompt 原样进入
+//        会话 —— agent 看到的 prompt 与不带 command 时完全一致
 //   shell.env hook 顺带注入 OPENCODE_SESSION_ID, 会话内脚本可自识别。
 //
 // 配置 ~/.config/opencode/session-reaper.jsonc:
@@ -128,25 +129,27 @@ const sessionReaperPlugin = async (input: any) => {
 
   return {
     // /pipeline command 由插件自身注册(安装即有, 无独立 command 文件)。
-    // 模板语义: $1 = pipeline 名(治理身份), $ARGUMENTS = 完整原始输入
-    // (含 pipeline 名与任务 prompt), 任务语义不因 command 而丢失。
+    // 模板 $ARGUMENTS 仅兜底; 实际 prompt 由 command.execute.before hook
+    // 改写 output.parts: 剥掉首词 pipeline 名后, 原始任务 prompt 原样进入会话。
     config: (ocCfg: any) => {
       ocCfg.command = ocCfg.command ?? {}
       ocCfg.command[COMMAND] = {
         description: "以 pipeline 身份运行本次会话（session-reaper 治理入口）",
-        template: `本次会话属于 pipeline「$1」。请执行以下任务（首个词为 pipeline 名）：$ARGUMENTS`,
+        template: "$ARGUMENTS",
       }
     },
     "command.execute.before": async (
       inp: { command: string; sessionID: string; arguments?: string },
-      _out: unknown,
+      out: { parts?: Array<{ type: string; text?: string }> },
     ) => {
       if (inp?.command !== COMMAND || !inp.sessionID) return
-      const pipeline = (inp.arguments ?? "").trim().split(/\s+/)[0]
-      if (!pipeline) {
+      const split = (inp.arguments ?? "").trim().match(/^(\S+)(?:\s+([\s\S]*))?$/)
+      if (!split) {
         console.error("[session-reaper] /pipeline called without a pipeline name")
         return
       }
+      const pipeline = split[1]
+      const prompt = (split[2] ?? "").trim()
       const rule = cfg.pipelines?.[pipeline] ?? {}
       const keepDays = rule.keepDays ?? cfg.defaultKeepDays
       const maxSessions = rule.maxSessions ?? cfg.defaultMaxSessions
@@ -187,6 +190,13 @@ const sessionReaperPlugin = async (input: any) => {
       reg[pipeline] = kept
       saveRegistry(registryFile, reg)
       console.log(`[session-reaper] registered ${pipeline} ${inp.sessionID} (bucket=${kept.length})`)
+
+      // agent 看到的 prompt 与原始完全一致: 剥掉 pipeline 名首词, 其余原样
+      const parts = out?.parts
+      if (Array.isArray(parts) && prompt) {
+        parts.length = 0
+        parts.push({ type: "text", text: prompt })
+      }
     },
 
     "shell.env": async (inp: { sessionID?: string }, out: { env: Record<string, string> }) => {

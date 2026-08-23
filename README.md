@@ -43,7 +43,7 @@ scheduled pipeline（OpenChamber schedule / `opencode run`）每次运行产生 
 /pipeline twitter-daily 生成今天的推特日报
 ```
 
-`/pipeline` command 由插件 config hook 自动注册，无需独立 command 文件。`$1` 作 pipeline 身份，完整输入（`$ARGUMENTS`）原样进入会话——任务语义与不带 command 时一致。
+`/pipeline` command 由插件 config hook 自动注册，无需独立 command 文件。首词作 pipeline 身份，hook 改写 output.parts 剥掉首词——**agent 看到的 prompt 与原始任务 prompt 完全一致**（如 `生成今天的推特日报`），零包装零改写。
 
 ## 机制
 
@@ -51,6 +51,7 @@ scheduled pipeline（OpenChamber schedule / `opencode run`）每次运行产生 
 - `command.execute.before` hook 收到 `{command: "pipeline", sessionID, arguments}`：
   1. **reap**：该 pipeline 桶中超过 keepDays / maxSessions 的 session，通过 `DELETE /session/:id` 删除（级联删除全部 subagent 子会话）
   2. **register**：当前 sessionID append 进桶（幂等，同 id 刷新时间戳）
+  3. **prompt 透传**：改写 output.parts 剥掉 pipeline 名首词，原始任务 prompt 原样进入会话
 - `shell.env` hook 注入 `OPENCODE_SESSION_ID`，会话内脚本可自识别
 
 ## 边界
