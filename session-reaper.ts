@@ -7,8 +7,10 @@
 //   pipeline 运行时自报身份, 清理在下次运行时自动发生, 无外部 cron。
 //
 // 机制:
-//   用户以 /pipeline <name> <args...> 启动会话时, command.execute.before hook
-//   收到 {command, sessionID, arguments}:
+//   plugin 的 config hook 自带注册 /pipeline command(安装即有, 无独立文件)。
+//   用户以 /pipeline <name> <任务prompt...> 启动会话时, command.execute.before
+//   hook 收到 {command, sessionID, arguments}: arguments 全量(含 pipeline 名与
+//   任务 prompt)进入会话, 任务语义不丢失。同时:
 //     1. reap: 该 pipeline 桶中超过 keepDays / 超过 maxSessions 的 session
 //        通过 DELETE /session/:id 删除(实测级联删除全部 subagent 子会话)
 //     2. register: 当前 sessionID append 进该 pipeline 桶(幂等)
@@ -125,6 +127,16 @@ const sessionReaperPlugin = async (input: any) => {
   const serverUrl = new URL("/", input.serverUrl ?? "http://127.0.0.1:4096/")
 
   return {
+    // /pipeline command 由插件自身注册(安装即有, 无独立 command 文件)。
+    // 模板语义: $1 = pipeline 名(治理身份), $ARGUMENTS = 完整原始输入
+    // (含 pipeline 名与任务 prompt), 任务语义不因 command 而丢失。
+    config: (ocCfg: any) => {
+      ocCfg.command = ocCfg.command ?? {}
+      ocCfg.command[COMMAND] = {
+        description: "以 pipeline 身份运行本次会话（session-reaper 治理入口）",
+        template: `本次会话属于 pipeline「$1」。请执行以下任务（首个词为 pipeline 名）：$ARGUMENTS`,
+      }
+    },
     "command.execute.before": async (
       inp: { command: string; sessionID: string; arguments?: string },
       _out: unknown,

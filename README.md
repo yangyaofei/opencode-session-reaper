@@ -19,17 +19,7 @@ scheduled pipeline（OpenChamber schedule / `opencode run`）每次运行产生 
 }
 ```
 
-### 2. command 文件（全局一次，`~/.config/opencode/command/pipeline.md`）
-
-```markdown
----
-description: 以 pipeline 身份运行本次会话（session-reaper 治理入口）
----
-
-以 pipeline「$1」的身份执行本次任务：$ARGUMENTS
-```
-
-### 3. 配置（`~/.config/opencode/session-reaper.jsonc`）
+### 2. 配置（`~/.config/opencode/session-reaper.jsonc`）
 
 ```jsonc
 {
@@ -47,14 +37,17 @@ description: 以 pipeline 身份运行本次会话（session-reaper 治理入口
 - `maxSessions`：桶内最多保留 N 个，超出删最老的
 - `registryPath`：默认 `~/.local/state/opencode/session-reaper/registry.json`
 
-### 4. 调用（OpenChamber schedule 的 prompt 或 TUI）
+### 3. 调用（OpenChamber schedule 的 prompt 或 TUI）
 
 ```
-/pipeline twitter-daily
+/pipeline twitter-daily 生成今天的推特日报
 ```
+
+`/pipeline` command 由插件 config hook 自动注册，无需独立 command 文件。`$1` 作 pipeline 身份，完整输入（`$ARGUMENTS`）原样进入会话——任务语义与不带 command 时一致。
 
 ## 机制
 
+- plugin 的 `config` hook 自动注册 `/pipeline` command（安装即有，单一部署物）
 - `command.execute.before` hook 收到 `{command: "pipeline", sessionID, arguments}`：
   1. **reap**：该 pipeline 桶中超过 keepDays / maxSessions 的 session，通过 `DELETE /session/:id` 删除（级联删除全部 subagent 子会话）
   2. **register**：当前 sessionID append 进桶（幂等，同 id 刷新时间戳）
