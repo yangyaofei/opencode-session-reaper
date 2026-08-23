@@ -1,0 +1,73 @@
+# opencode-session-reaper
+
+pipeline session 治理插件：`/pipeline <name>` 声明会话身份，自动登记并在下次运行时清理过期 session（级联删除全部 subagent 子会话）。
+
+## 动机
+
+scheduled pipeline（OpenChamber schedule / `opencode run`）每次运行产生 1 个主 session + 数十个 subagent 子会话，无人治理时 opencode.db 无限膨胀（实测 3 个月 12GB）。本插件把「登记 + 清理」内化到 opencode 进程内：pipeline 运行时自报身份，清理在下次运行时自动发生，无外部 cron。
+
+## 用法
+
+### 1. 安装（opencode 配置的 plugin 数组）
+
+```jsonc
+{
+  "plugin": [
+    // ... 已有插件
+    "https://github.com/yangyaofei/opencode-session-reaper"
+  ]
+}
+```
+
+### 2. command 文件（全局一次，`~/.config/opencode/command/pipeline.md`）
+
+```markdown
+---
+description: 以 pipeline 身份运行本次会话（session-reaper 治理入口）
+---
+
+以 pipeline「$1」的身份执行本次任务：$ARGUMENTS
+```
+
+### 3. 配置（`~/.config/opencode/session-reaper.jsonc`）
+
+```jsonc
+{
+  "defaultKeepDays": 30,
+  "defaultMaxSessions": 10,
+  "pipelines": {
+    "twitter-daily": { "keepDays": 10, "maxSessions": 10 },
+    "glm-warmup": { "keepDays": 3, "maxSessions": 5 }
+  }
+}
+```
+
+- 未配置的 pipeline 用 `default*`；default 也未设 → 只登记不清理（安全默认）
+- `keepDays`：session 创建超过 N 天后删除
+- `maxSessions`：桶内最多保留 N 个，超出删最老的
+- `registryPath`：默认 `~/.local/state/opencode/session-reaper/registry.json`
+
+### 4. 调用（OpenChamber schedule 的 prompt 或 TUI）
+
+```
+/pipeline twitter-daily
+```
+
+## 机制
+
+- `command.execute.before` hook 收到 `{command: "pipeline", sessionID, arguments}`：
+  1. **reap**：该 pipeline 桶中超过 keepDays / maxSessions 的 session，通过 `DELETE /session/:id` 删除（级联删除全部 subagent 子会话）
+  2. **register**：当前 sessionID append 进桶（幂等，同 id 刷新时间戳）
+- `shell.env` hook 注入 `OPENCODE_SESSION_ID`，会话内脚本可自识别
+
+## 边界
+
+- 只治理通过 `/pipeline` 显式声明的会话；手动/其他会话零打扰
+- 删除幂等：HTTP 404 视为已清理
+- 删除失败（网络等）：保留在桶中下次重试，不阻塞 register
+- registry 原子写（tmp+rename）；损坏时备份重建，不 crash 宿主
+
+## 开发注意
+
+- 安装走 git URL，代码改动必须 push 到 GitHub 才生效；发布后需重启两次 opencode
+- 首次体验新版：删 `~/.cache/opencode/packages/opencode-session-reaper@git+https:` 后重启

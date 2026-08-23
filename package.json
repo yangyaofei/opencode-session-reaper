@@ -1,0 +1,8 @@
+{
+  "name": "opencode-session-reaper",
+  "version": "0.1.0",
+  "description": "Register pipeline sessions via /pipeline command and auto-reap expired ones (keepDays/maxSessions) to keep opencode.db bounded",
+  "main": "session-reaper.ts",
+  "keywords": ["opencode", "plugin", "session", "pipeline", "cleanup", "retention"],
+  "license": "MIT"
+}
